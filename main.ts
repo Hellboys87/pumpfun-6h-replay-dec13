@@ -41,34 +41,34 @@ const SOL = Number(LAMPORTS_PER_SOL);
 // soon after creation are the ones with genuine demand behind them; slow
 // grinds to the same reserve are usually one wallet painting the tape and
 // they die. Two tiers: very fast to a big reserve, or fast to a bigger one.
-const FAST_TIER_REAL_SOL = 20;
-const FAST_TIER_MAX_AGE = 70;
-const SLOW_TIER_REAL_SOL = 29;
-const SLOW_TIER_MAX_AGE = 220;
-const MAX_ENTRY_REAL_SOL = 58; // past this, graduation upside is mostly gone
+const FAST_TIER_REAL_SOL = 28;
+const FAST_TIER_MAX_AGE = 120;
+const SLOW_TIER_REAL_SOL = 38;
+const SLOW_TIER_MAX_AGE = 300;
+const MAX_ENTRY_REAL_SOL = 62; // past this, graduation upside is mostly gone
 const MIN_DISTINCT_BUYERS = 9;
-const MAX_SELL_SHARE = 0.38; // sell SOL / total SOL on the tape so far
+const MAX_SELL_SHARE = 0.25; // sell SOL / total SOL on the tape so far
 const FAST_WINDOW = 60; // slots of tape used for flow confirmation
 
 // Sizing. The per-batch cap is 1% of real reserve, so a velocity-lane entry
 // can already spend ~0.2-0.3 SOL; adds follow as the reserve grows.
-const FIRST_BUY_SOL = 0.26;
-const ADD_BUY_SOL = 0.3;
-const MAX_POSITION_SOL = 0.75;
+const FIRST_BUY_SOL = 0.35;
+const ADD_BUY_SOL = 0.35;
+const MAX_POSITION_SOL = 1.1;
 const ADD_COOLDOWN_SLOTS = 15;
-const ADD_MIN_PRICE_GAIN = 1.4; // vs last buy price: only press clear winners
+const ADD_MIN_PRICE_GAIN = 1.25; // vs last buy price: only press winners
 const BUY_SLIPPAGE_BPS = 2600;
 const SELL_SLIPPAGE_BPS = 5500;
 
 // Exits. Most entries fail; cut them at -16% and let the rare runner run
 // with a wide trailing stop on liquidation value.
-const STOP_RATIO = 0.84;
-const TRAIL_ARM_RATIO = 1.25;
-const TRAIL_DROP = 0.71;
+const STOP_RATIO = 0.9;
+const TRAIL_ARM_RATIO = 1.15;
+const TRAIL_DROP = 0.75;
 const HARD_TAKE_RATIO = 4.5;
-const STAGNATION_SLOTS = 700;
+const STAGNATION_SLOTS = 10000; // effectively off; the time stop governs
 const STAGNATION_RATIO = 1.05;
-const TIME_STOP_SLOTS = 1800;
+const TIME_STOP_SLOTS = 450;
 const GRADUATION_REAL_SOL = 79;
 
 // Probe lane (guardrail insurance).
