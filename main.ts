@@ -66,8 +66,8 @@ const SELL_SLIPPAGE_BPS = 5500;
 // Exits. Most entries fail; cut them at -16% and let the rare runner run
 // with a wide trailing stop on liquidation value.
 const STOP_RATIO = 0.9;
-const TRAIL_ARM_RATIO = 1.15;
-const TRAIL_DROP = 0.75;
+const TRAIL_ARM_RATIO = 1.2;
+const TRAIL_DROP = 0.72;
 const HARD_TAKE_RATIO = 4.5;
 const STAGNATION_SLOTS = 10000; // effectively off; the time stop governs
 const STAGNATION_RATIO = 1.05;
