@@ -1,4 +1,5 @@
-// Pump.fun 6h paper replay bot: mature-momentum entries with pyramiding,
+// Pump.fun 6h paper replay bot: velocity-gated entries (a large real SOL
+// reserve reached very soon after creation), pyramiding into winners,
 // trailing liquidation-value exits, and a small probe lane that keeps the
 // 20-coin round-trip guardrail on pace.
 //
@@ -11,13 +12,12 @@
 //
 // Strategy sketch:
 //   * Track a short tape per mint (recent trades, buyers, creator activity).
-//   * Enter only coins that already proved demand: some age past the bundled
-//     launch slots, a real SOL reserve large enough that the 1%-of-reserve
-//     order cap is meaningful, strong net inflow over the last window, many
-//     distinct buyers, no single buyer dominating, creator has not sold,
-//     and a price that rose moderately rather than going parabolic.
-//   * Start modestly, then pyramid adds while flow and price keep confirming,
-//     capped per position. Round-trip fees are ~2.5%, so dust buys are waste.
+//   * Enter only velocity-lane coins: a big real SOL reserve reached within
+//     tens of slots of creation, many distinct buyers, sellers still a
+//     minority of flow, and a creator who has not sold. Slow grinds to the
+//     same reserve are usually painted tape; they are skipped entirely.
+//   * Buy up to the 1%-of-reserve cap, then pyramid adds only into winners
+//     whose price keeps confirming, capped per position.
 //   * Exit the whole position on stop-loss, trailing drawdown from the peak
 //     liquidation value, creator sell, flow reversal, stagnation, time stop,
 //     or near graduation.
@@ -37,45 +37,44 @@ import {
 
 const SOL = Number(LAMPORTS_PER_SOL);
 
-// Entry filters.
-const MIN_AGE_SLOTS = 25; // skip the bundled-launch slots
-const MAX_AGE_SLOTS = 6000; // stale curves rarely restart cleanly
-const MIN_REAL_SOL = 3.0; // below this the 1% order cap is too small
-const MAX_REAL_SOL = 62.0; // near graduation the remaining upside is thin
-const FLOW_WINDOW = 250; // slots of tape used for entry flow
-const FAST_WINDOW = 60; // slots of tape used for immediate confirmation
-const MIN_NET_FLOW_SOL = 0.9;
-const MIN_FAST_NET_SOL = 0.15;
-const MIN_BUY_RATIO = 0.62; // buy SOL / (buy+sell SOL) in FLOW_WINDOW
-const MIN_DISTINCT_BUYERS = 8;
-const MAX_TOP_BUYER_SHARE = 0.5;
-const MIN_MOMENTUM = 1.04; // price now vs price at window start
-const MAX_MOMENTUM = 2.4; // already parabolic: chasing is negative EV
-const MIN_TRADES_WINDOW = 10;
+// Entry: a velocity gate. Coins that reach a large real SOL reserve very
+// soon after creation are the ones with genuine demand behind them; slow
+// grinds to the same reserve are usually one wallet painting the tape and
+// they die. Two tiers: very fast to a big reserve, or fast to a bigger one.
+const FAST_TIER_REAL_SOL = 20;
+const FAST_TIER_MAX_AGE = 70;
+const SLOW_TIER_REAL_SOL = 29;
+const SLOW_TIER_MAX_AGE = 220;
+const MAX_ENTRY_REAL_SOL = 58; // past this, graduation upside is mostly gone
+const MIN_DISTINCT_BUYERS = 9;
+const MAX_SELL_SHARE = 0.38; // sell SOL / total SOL on the tape so far
+const FAST_WINDOW = 60; // slots of tape used for flow confirmation
 
-// Sizing.
-const FIRST_BUY_SOL = 0.1;
-const ADD_BUY_SOL = 0.12;
-const MAX_POSITION_SOL = 0.85;
-const ADD_COOLDOWN_SLOTS = 18;
-const ADD_MIN_PRICE_GAIN = 1.04; // vs last buy price
-const BUY_SLIPPAGE_BPS = 1800;
+// Sizing. The per-batch cap is 1% of real reserve, so a velocity-lane entry
+// can already spend ~0.2-0.3 SOL; adds follow as the reserve grows.
+const FIRST_BUY_SOL = 0.32;
+const ADD_BUY_SOL = 0.38;
+const MAX_POSITION_SOL = 1.5;
+const ADD_COOLDOWN_SLOTS = 15;
+const ADD_MIN_PRICE_GAIN = 1.25; // vs last buy price: only press winners
+const BUY_SLIPPAGE_BPS = 2600;
 const SELL_SLIPPAGE_BPS = 5500;
 
-// Exits.
-const STOP_RATIO = 0.72; // liquidation value vs cost
-const TRAIL_ARM_RATIO = 1.3; // peak liq/cost needed before trailing bites
-const TRAIL_DROP = 0.8; // sell at 80% of peak liquidation value
-const HARD_TAKE_RATIO = 3.2; // bank a huge winner even without a pullback
-const STAGNATION_SLOTS = 1100;
-const STAGNATION_RATIO = 1.08;
-const TIME_STOP_SLOTS = 2600;
-const GRADUATION_REAL_SOL = 76;
+// Exits. Most entries fail; cut them at -16% and let the rare runner run
+// with a wide trailing stop on liquidation value.
+const STOP_RATIO = 0.84;
+const TRAIL_ARM_RATIO = 1.25;
+const TRAIL_DROP = 0.71;
+const HARD_TAKE_RATIO = 4.5;
+const STAGNATION_SLOTS = 700;
+const STAGNATION_RATIO = 1.05;
+const TIME_STOP_SLOTS = 1800;
+const GRADUATION_REAL_SOL = 79;
 
 // Probe lane (guardrail insurance).
 const ASSUMED_WINDOW_SLOTS = 54000;
 const PROBE_BUY_SOL = 0.025;
-const PROBE_MIN_REAL_SOL = 4.0;
+const PROBE_MIN_REAL_SOL = 10.0;
 const TARGET_ROUND_TRIPS = 23; // a little headroom over the 20-coin bar
 
 // ------------------------------------------------------------------ state
@@ -289,9 +288,10 @@ function exitReason(
   if (w !== undefined && age >= 30) {
     const fast = flowStats(w, batch.slot, FAST_WINDOW);
     if (
-      fast.sellSol >= 0.8 &&
-      fast.sellSol > fast.buySol * 1.9 &&
-      liqSol <= meta.peakLiqSol * 0.94
+      fast.sellSol >= 1.2 &&
+      fast.sellSol > fast.buySol * 2.4 &&
+      ratio < 1.0 &&
+      liqSol <= meta.peakLiqSol * 0.9
     ) {
       return 'flow-reversal';
     }
@@ -316,44 +316,43 @@ function scoreCandidate(state: BotState, batch: Batch, mint: string): Candidate 
   if (state.positions.has(mint) || metas.has(mint)) return null;
   if (w.creatorSold) return null;
 
-  const born = w.createdSlot ?? w.firstSeenSlot;
-  const age = batch.slot - born;
-  if (w.createdSlot !== null && (age < MIN_AGE_SLOTS || age > MAX_AGE_SLOTS)) return null;
-  if (w.createdSlot === null && age < MIN_AGE_SLOTS) return null;
-
+  // Velocity gate: only coins whose creation slot we saw can prove how fast
+  // the reserve was built. A mint first seen mid-flight is probe-only.
+  if (w.createdSlot === null) return null;
+  const age = batch.slot - w.createdSlot;
   const real = realSolOf(state, mint);
-  if (real < MIN_REAL_SOL || real > MAX_REAL_SOL) return null;
+  if (real > MAX_ENTRY_REAL_SOL) return null;
+  const fastTier = real >= FAST_TIER_REAL_SOL && age <= FAST_TIER_MAX_AGE;
+  const slowTier = real >= SLOW_TIER_REAL_SOL && age <= SLOW_TIER_MAX_AGE;
+  if (!fastTier && !slowTier) return null;
+  // One entry attempt per mint: if the first decision batch was missed
+  // (slots full), a later batch is a worse price on the same signal, but a
+  // coin still inside its tier window may still be taken.
+  if (everHeld.has(mint)) return null;
 
-  const flow = flowStats(w, batch.slot, FLOW_WINDOW);
-  if (flow.trades < MIN_TRADES_WINDOW) return null;
-  const net = flow.buySol - flow.sellSol;
-  if (net < MIN_NET_FLOW_SOL) return null;
+  // Whole-tape flow: at this age the tape still holds every trade.
+  const flow = flowStats(w, batch.slot, SLOW_TIER_MAX_AGE + 5);
   const total = flow.buySol + flow.sellSol;
-  if (total <= 0 || flow.buySol / total < MIN_BUY_RATIO) return null;
+  if (total <= 0) return null;
+  if (flow.sellSol / total > MAX_SELL_SHARE) return null;
   if (flow.distinctBuyers < MIN_DISTINCT_BUYERS) return null;
-  if (flow.topBuyerShare > MAX_TOP_BUYER_SHARE) return null;
-
-  const fast = flowStats(w, batch.slot, FAST_WINDOW);
-  if (fast.buySol - fast.sellSol < MIN_FAST_NET_SOL) return null;
-  if (fast.buys < 3) return null;
+  if (flow.topBuyerShare > 0.55) return null;
 
   const price = priceOf(state, mint);
-  if (price <= 0 || flow.startPrice <= 0) return null;
-  const momentum = price / flow.startPrice;
-  if (momentum < MIN_MOMENTUM || momentum > MAX_MOMENTUM) return null;
+  if (price <= 0) return null;
   // Do not buy a coin already far below its peak: that is a dead bounce.
-  if (w.peakPrice > 0 && price < w.peakPrice * 0.55) return null;
+  if (w.peakPrice > 0 && price < w.peakPrice * 0.6) return null;
 
   const capSol = Number(state.maxBuyLamports(mint)) / SOL;
-  if (capSol < 0.03) return null;
+  if (capSol < 0.08) return null;
 
+  // Rank simultaneous candidates by reserve built per slot, then breadth.
+  const velocity = real / Math.max(age, 1);
   const score =
-    Math.log1p(net) * 2.2 +
-    Math.log1p(flow.distinctBuyers) * 1.1 +
-    Math.log1p(fast.buySol - fast.sellSol) * 1.6 +
-    Math.min(momentum - 1, 1) * 1.4 +
-    Math.log1p(real) * 0.35 -
-    flow.topBuyerShare * 1.2;
+    Math.log1p(velocity) * 2.0 +
+    Math.log1p(flow.distinctBuyers) * 0.8 +
+    Math.log1p(real) * 0.5 -
+    flow.topBuyerShare;
   return { mint, score, price };
 }
 
@@ -533,7 +532,10 @@ await runBot({
 
     // ---- probe lane: only when round-trip pace threatens the guardrail.
     const elapsed = batch.slot - firstSlot;
-    const expected = (TARGET_ROUND_TRIPS * elapsed) / ASSUMED_WINDOW_SLOTS;
+    const expected = Math.min(
+      TARGET_ROUND_TRIPS,
+      (TARGET_ROUND_TRIPS * elapsed) / ASSUMED_WINDOW_SLOTS,
+    );
     const inFlightTrips = roundTripped.size + metas.size;
     const behindPace = elapsed > 2500 && inFlightTrips < expected - 1.5;
     const latePanic =
