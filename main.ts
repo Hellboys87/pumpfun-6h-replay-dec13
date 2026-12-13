@@ -52,11 +52,11 @@ const FAST_WINDOW = 60; // slots of tape used for flow confirmation
 
 // Sizing. The per-batch cap is 1% of real reserve, so a velocity-lane entry
 // can already spend ~0.2-0.3 SOL; adds follow as the reserve grows.
-const FIRST_BUY_SOL = 0.32;
-const ADD_BUY_SOL = 0.38;
-const MAX_POSITION_SOL = 1.5;
+const FIRST_BUY_SOL = 0.26;
+const ADD_BUY_SOL = 0.3;
+const MAX_POSITION_SOL = 0.75;
 const ADD_COOLDOWN_SLOTS = 15;
-const ADD_MIN_PRICE_GAIN = 1.25; // vs last buy price: only press winners
+const ADD_MIN_PRICE_GAIN = 1.4; // vs last buy price: only press clear winners
 const BUY_SLIPPAGE_BPS = 2600;
 const SELL_SLIPPAGE_BPS = 5500;
 
@@ -96,6 +96,8 @@ interface MintWatch {
   tape: TapePrint[];
   peakPrice: number;
   lastTradeSlot: number;
+  lastRealSol: number; // real reserve after the latest trade we ingested
+  prevBatchRealSol: number; // real reserve before the current batch
 }
 
 interface PositionMeta {
@@ -136,6 +138,8 @@ function watchFor(mint: string, slot: number): MintWatch {
       tape: [],
       peakPrice: 0,
       lastTradeSlot: slot,
+      lastRealSol: 0,
+      prevBatchRealSol: 0,
     };
     watches.set(mint, w);
   }
@@ -220,6 +224,7 @@ function ingestBatch(state: BotState, batch: Batch): string[] {
     if (!touchedSet.has(e.mint)) {
       touchedSet.add(e.mint);
       touched.push(e.mint);
+      w.prevBatchRealSol = w.lastRealSol;
     }
     if (e.event === 'CreateEvent') {
       w.createdSlot = e.slot;
@@ -231,6 +236,7 @@ function ingestBatch(state: BotState, batch: Batch): string[] {
       const price = vt > 0 ? vq / vt : 0;
       if (price > w.peakPrice) w.peakPrice = price;
       w.lastTradeSlot = e.slot;
+      w.lastRealSol = Number(BigInt(e.real_quote_reserves)) / SOL;
       if (!e.is_buy && w.creator !== null && e.user === w.creator) {
         w.creatorSold = true;
       }
@@ -322,12 +328,18 @@ function scoreCandidate(state: BotState, batch: Batch, mint: string): Candidate 
   const age = batch.slot - w.createdSlot;
   const real = realSolOf(state, mint);
   if (real > MAX_ENTRY_REAL_SOL) return null;
-  const fastTier = real >= FAST_TIER_REAL_SOL && age <= FAST_TIER_MAX_AGE;
-  const slowTier = real >= SLOW_TIER_REAL_SOL && age <= SLOW_TIER_MAX_AGE;
+  // Entry only on the batch where the reserve crosses the tier threshold.
+  // Buying the same signal batches later means buying after the first dump
+  // has already started; the crossing batch is the decision point.
+  const fastTier =
+    real >= FAST_TIER_REAL_SOL &&
+    w.prevBatchRealSol < FAST_TIER_REAL_SOL &&
+    age <= FAST_TIER_MAX_AGE;
+  const slowTier =
+    real >= SLOW_TIER_REAL_SOL &&
+    w.prevBatchRealSol < SLOW_TIER_REAL_SOL &&
+    age <= SLOW_TIER_MAX_AGE;
   if (!fastTier && !slowTier) return null;
-  // One entry attempt per mint: if the first decision batch was missed
-  // (slots full), a later batch is a worse price on the same signal, but a
-  // coin still inside its tier window may still be taken.
   if (everHeld.has(mint)) return null;
 
   // Whole-tape flow: at this age the tape still holds every trade.
