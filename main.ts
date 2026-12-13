@@ -56,7 +56,12 @@ const FAST_WINDOW = 60; // slots of tape used for flow confirmation
 // Sizing. The per-batch cap is 1% of real reserve, so a velocity-lane entry
 // can already spend ~0.2-0.3 SOL; adds follow as the reserve grows.
 const FIRST_BUY_SOL = 0.35;
-const ADD_BUY_SOL = 0.35;
+// Adds are deliberately smaller than the first buy: each add is a fresh bet
+// on a coin that has only just confirmed (+25% vs the last buy), and a
+// full-size add that reverses wipes out several small wins. Keeping the
+// position cap unchanged spreads the same total exposure over more
+// confirmation steps, so more SOL is committed only after more proof.
+const ADD_BUY_SOL = 0.25;
 const MAX_POSITION_SOL = 1.1;
 const ADD_COOLDOWN_SLOTS = 15;
 const ADD_MIN_PRICE_GAIN = 1.25; // vs last buy price: only press winners
