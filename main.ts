@@ -41,11 +41,14 @@ const SOL = Number(LAMPORTS_PER_SOL);
 // soon after creation are the ones with genuine demand behind them; slow
 // grinds to the same reserve are usually one wallet painting the tape and
 // they die. Two tiers: very fast to a big reserve, or fast to a bigger one.
-const FAST_TIER_REAL_SOL = 28;
-const FAST_TIER_MAX_AGE = 120;
-const SLOW_TIER_REAL_SOL = 38;
-const SLOW_TIER_MAX_AGE = 300;
-const MAX_ENTRY_REAL_SOL = 62; // past this, graduation upside is mostly gone
+const FAST_TIER_REAL_SOL = 24;
+const FAST_TIER_MAX_AGE = 90;
+const SLOW_TIER_REAL_SOL = 34;
+const SLOW_TIER_MAX_AGE = 240;
+// A reserve already far past the tier on the crossing batch means a bundled
+// launch pumped in one slot; buying that print is buying the bundle's exit.
+const MAX_ENTRY_REAL_SOL = 38;
+const MAX_ADD_REAL_SOL = 48; // adds near graduation meet the rug, not the exit
 const MIN_DISTINCT_BUYERS = 9;
 const MAX_SELL_SHARE = 0.25; // sell SOL / total SOL on the tape so far
 const FAST_WINDOW = 60; // slots of tape used for flow confirmation
@@ -473,6 +476,7 @@ await runBot({
       if (cost >= MAX_POSITION_SOL) continue;
       const w = watches.get(mint);
       if (w === undefined || w.creatorSold) continue;
+      if (realSolOf(state, mint) > MAX_ADD_REAL_SOL) continue;
       const price = priceOf(state, mint);
       if (price <= 0 || meta.lastBuyPrice <= 0) continue;
       if (price < meta.lastBuyPrice * ADD_MIN_PRICE_GAIN) continue;
